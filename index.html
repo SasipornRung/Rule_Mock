@@ -1,0 +1,357 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Condo Smart Search (PoC)</title>
+    <style>
+        /* ส่วนที่ 1: CSS (Styling) 
+          เพื่อให้ PoC ดูสะอาดตาและแสดง Flow ได้ชัดเจน 
+        */
+        body { 
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            background: #f0f2f5; 
+            padding: 20px;
+            transition: background-color 0.3s ease;
+        }
+        
+        /* นี่คือ "เวทมนตร์" ของ UI:
+          - .initial-state จะจัด search box ให้อยู่กลางจอ
+          - เมื่อค้นหาแล้ว เราจะลบ class นี้ออก (ด้วย JS) 
+            เพื่อให้มันเด้งไปอยู่ด้านบน
+        */
+        .search-container.initial-state {
+            max-width: 600px;
+            margin: 15vh auto 0 auto;
+            text-align: center;
+        }
+        .search-container {
+            transition: all 0.4s ease-out;
+        }
+        .search-container h1 {
+            color: #333;
+            font-size: 2.5rem;
+            margin-bottom: 15px;
+        }
+
+        #searchInput {
+            width: 100%;
+            padding: 15px;
+            font-size: 1.1rem;
+            border: 1px solid #ddd;
+            border-radius: 8px;
+            box-sizing: border-box; /* ป้องกัน padding ทำกล่องล้น */
+        }
+        
+        #searchButton {
+            width: 100%;
+            padding: 15px;
+            font-size: 1.1rem;
+            font-weight: bold;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 8px;
+            cursor: pointer;
+            margin-top: 10px;
+        }
+        #searchButton:hover { background: #0056b3; }
+
+        /* ส่วนของการ์ดแสดงผล (Results)
+        */
+        .card-container { 
+            display: flex; 
+            flex-direction: column; 
+            gap: 15px; 
+            margin-top: 30px;
+        }
+        .card { 
+            background: #fff; 
+            border: 1px solid #e0e0e0; 
+            border-radius: 8px; 
+            padding: 20px; 
+            box-shadow: 0 2px 5px rgba(0,0,0,0.05); 
+            opacity: 0; /* เริ่มต้นที่มองไม่เห็น */
+            animation: fadeIn 0.5s ease-out forwards; /* ค่อยๆ ปรากฏตัว */
+        }
+        /* สร้าง animation ให้การ์ดค่อยๆ โผล่ */
+        @keyframes fadeIn {
+            from { opacity: 0; transform: translateY(10px); }
+            to   { opacity: 1; transform: translateY(0); }
+        }
+        /* ทำให้การ์ดแต่ละใบโผล่มาไม่พร้อมกัน */
+        .card:nth-child(1) { animation-delay: 0.1s; }
+        .card:nth-child(2) { animation-delay: 0.2s; }
+        .card:nth-child(3) { animation-delay: 0.3s; }
+        .card:nth-child(4) { animation-delay: 0.4s; }
+        .card:nth-child(5) { animation-delay: 0.5s; }
+
+        .card h2 { 
+            margin-top: 0; 
+            color: #005a9e; 
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .card .rank {
+            font-size: 2rem;
+            font-weight: bold;
+            color: #d9534f;
+        }
+        .card p { 
+            color: #333; 
+            font-size: 1rem;
+            line-height: 1.6;
+        }
+        .card .details {
+            font-size: 0.9rem;
+            color: #666;
+            margin-top: 15px;
+            border-top: 1px dashed #eee;
+            padding-top: 10px;
+        }
+
+        /* ส่วนแสดงผล Debugging (สำหรับ Dev)
+          เพื่อให้เห็นว่า AI ตีความว่าอะไร
+        */
+        #debugInfo {
+            background: #272822; /* สีเหมือนโค้ด editor */
+            color: #a6e22e;
+            padding: 15px;
+            border-radius: 5px;
+            margin: 20px auto 0 auto;
+            font-family: monospace;
+            white-space: pre-wrap; /* ให้ตัดคำได้ */
+            max-width: 600px;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="search-container initial-state" id="searchContainer">
+        <h1>ค้นหาคอนโดอัจฉริยะ</h1>
+        <input type="text" id="searchInput" placeholder="เช่น 'ขอที่เลี้ยงหมาได้ ไม่เกิน 3 ล้าน'">
+        <button id="searchButton">ค้นหา</button>
+    </div>
+
+    <div id="debugInfo" style="display:none;"></div>
+
+    <div id="resultsContainer" class="card-container"></div>
+
+    
+    <script>
+    /*
+      ส่วนที่ 3: JavaScript (The Brain)
+      นี่คือ Flow การทำงานทั้งหมดที่ Dev ต้องเห็น
+    */
+
+    // --- 3.1: ฐานข้อมูลสมมติ (Mock Database) ---
+    // (แยกส่วนออกมาตามที่คุณขอ เพื่อให้ Dev เห็นชัดเจน)
+    const condo_db = [
+      {
+        "id": 1,
+        "name": "เซียล่า จรัญฯ 13",
+        "price": 3100000,
+        "completion_year": 2021,
+        "distance_to_mrt": 0,
+        "pet_friendly": false,
+        "explanation_card": "🥇 ตัวเลือกที่ดีที่สุดสำหรับคนไม่ใช้รถ: ทำเล 0 เมตร ติด MRT ให้ความสะดวกสบายสูงสุด แลกกับค่าส่วนกลางที่สูง"
+      },
+      {
+        "id": 2,
+        "name": "นิช โมโน อิสรภาพ",
+        "price": 3200000,
+        "completion_year": 2022,
+        "distance_to_mrt": 200,
+        "pet_friendly": true,
+        "explanation_card": "🥈 ตัวเลือกสำหรับความสงบ: ใกล้ MRT 200 ม. ได้ความเป็นส่วนตัว (Low-Rise) และเลี้ยงสัตว์ได้ เหมาะกับบุคลากรศิริราช"
+      },
+      {
+        "id": 3,
+        "name": "ศุภาลัย ไลท์ ท่าพระฯ",
+        "price": 2600000,
+        "completion_year": 2022,
+        "distance_to_mrt": 570,
+        "pet_friendly": false,
+        "explanation_card": "🥉 ตัวเลือกคุ้มค่าสำหรับคนใช้รถ: ได้ห้องใหญ่ ฝ้าสูง และวัสดุดีในราคาที่คุ้มค่าที่สุด แต่ต้องเดินไกลรถไฟฟ้า"
+      },
+      {
+        "id": 4,
+        "name": "เดอะ พาร์คแลนด์ เพชรเกษม-ท่าพระ",
+        "price": 2800000,
+        "completion_year": 2016,
+        "distance_to_mrt": 400,
+        "pet_friendly": false,
+        "explanation_card": "ตัวเลือกสมดุล (มือสอง): ราคาดี และอยู่ในระยะเดินได้จริง (400 ม.) แลกกับอายุอาคารที่มากกว่า"
+      },
+      {
+        "id": 5,
+        "name": "ไอดีโอ ท่าพระ อินเตอร์เช้นจ์",
+        "price": 3500000,
+        "completion_year": 2018,
+        "distance_to_mrt": 100,
+        "pet_friendly": true,
+        "explanation_card": "ตัวเลือกติด Interchange: ใกล้สถานีร่วมท่าพระเพียง 100 ม. และเลี้ยงสัตว์ได้ ตอบโจทย์คนเมือง"
+      },
+      {
+        "id": 6,
+        "name": "ยูนิโอ จรัญ 3",
+        "price": 1800000,
+        "completion_year": 2017,
+        "distance_to_mrt": 1000,
+        "pet_friendly": false,
+        "explanation_card": "ตัวเลือกสายประหยัด (Yield): ราคาต่อ ตร.ม. ถูกที่สุด แต่ต้องต่อรถไป MRT และมีความหนาแน่นสูง"
+      }
+    ];
+
+    // --- 3.2: ส่วนเชื่อมต่อ (Event Listeners) ---
+    const searchButton = document.getElementById('searchButton');
+    const searchInput = document.getElementById('searchInput');
+    const searchContainer = document.getElementById('searchContainer');
+    const resultsContainer = document.getElementById('resultsContainer');
+    const debugInfo = document.getElementById('debugInfo');
+
+    searchButton.addEventListener('click', handleSearch);
+    searchInput.addEventListener('keyup', (event) => {
+        if (event.key === 'Enter') {
+            handleSearch();
+        }
+    });
+
+    // --- 3.3: Flow การทำงานหลัก (Main Workflow) ---
+    
+    // async function เพื่อให้เรา "รอ" AI จำลองทำงานได้
+    async function handleSearch() {
+        // 0. ย้าย UI ไปด้านบน
+        searchContainer.classList.remove('initial-state');
+        resultsContainer.innerHTML = '<h2><center>กำลังวิเคราะห์...</center></h2>';
+        debugInfo.style.display = 'none'; // ซ่อน debug เก่า
+        
+        const userInput = searchInput.value;
+        
+        // --- Phase 1: NLP-to-Rule (เรียก AI ตีความ) ---
+        // เรา "รอ" ฟังก์ชัน AI จำลองทำงาน
+        const rules = await mock_AI_Interpreter(userInput);
+        
+        // --- (PoC) แสดงผล Debugging ให้ Dev เห็น ---
+        debugInfo.style.display = 'block';
+        debugInfo.innerHTML = `<strong>[PoC Debug]</strong> AI ตีความข้อความของคุณเป็นกฎ JSON ดังนี้:
+${JSON.stringify(rules, null, 2)}`; // `null, 2` คือการจัด JSON ให้สวยงาม
+
+        // --- Phase 2: Rule-to-Card (กรองและแสดงผล) ---
+        // 1. กรอง (Filter)
+        const filteredResults = filterDatabase(rules);
+
+        // 2. จัดอันดับ (Rank)
+        const rankedResults = rankResults(filteredResults);
+        
+        // 3. แสดงผล (Display)
+        displayResults(rankedResults);
+    }
+
+    // --- 3.4: ฟังก์ชันจำลองสมอง AI (Mock AI Interpreter) ---
+    // (นี่คือส่วนที่ Dev จะต้องเอาไปแทนที่ด้วย AI API จริง)
+    function mock_AI_Interpreter(text) {
+        // จำลองการหน่วงเวลาของ API (0.5 วินาที)
+        return new Promise(resolve => {
+            setTimeout(() => {
+                // กฎเริ่มต้น
+                let rules = {
+                    price_max: null,
+                    distance_max: null,
+                    pet_friendly: null,
+                    year_min: null
+                };
+
+                const lowerText = text.toLowerCase();
+                
+                // ตีความ "เลี้ยงสัตว์"
+                if (lowerText.includes('เลี้ยง') || lowerText.includes('หมา') || lowerText.includes('แมว')) {
+                    rules.pet_friendly = true;
+                }
+                
+                // ตีความ "เดินได้" / "ใกล้" (ตีเป็น 500 ม.)
+                if (lowerText.includes('เดิน') || lowerText.includes('ใกล้')) {
+                    rules.distance_max = 500;
+                }
+
+                // ตีความ "ใหม่" / "ไม่เก่า" (ตีเป็นหลัง 2018)
+                if (lowerText.includes('ใหม่') || lowerText.includes('ไม่เก่า')) {
+                    rules.year_min = 2018;
+                }
+                
+                // ตีความ "ราคา" (เช่น "3 ล้าน", "2.5 ล้าน")
+                // ใช้ Regular Expression ดึงตัวเลข
+                const priceMatch = lowerText.match(/([\d\.]+)\s*ล้าน/);
+                if (priceMatch) {
+                    rules.price_max = parseFloat(priceMatch[1]) * 1000000;
+                }
+
+                resolve(rules); // ส่งกฎ JSON กลับไป
+            }, 500); // 500ms
+        });
+    }
+
+    // --- 3.5: ฟังก์ชันกรองฐานข้อมูล (Rule-Based Filter) ---
+    // (นี่คือส่วนที่ Dev ต้องเขียน Logic ให้เชื่อมกับ DB จริง)
+    function filterDatabase(rules) {
+        return condo_db.filter(condo => {
+            // ตรรกะคือ: ถ้ากฎเป็น null (ไม่ได้ระบุ) ให้ผ่าน
+            // ถ้ากฎไม่เป็น null ให้เช็คว่าตรงเงื่อนไขหรือไม่
+            
+            const priceCheck = (rules.price_max === null) || (condo.price <= rules.price_max);
+            const distanceCheck = (rules.distance_max === null) || (condo.distance_to_mrt <= rules.distance_max);
+            const petCheck = (rules.pet_friendly === null) || (condo.pet_friendly === rules.pet_friendly);
+            const yearCheck = (rules.year_min === null) || (condo.completion_year >= rules.year_min);
+            
+            // ต้องตรงทุกเงื่อนไขที่ระบุ
+            return priceCheck && distanceCheck && petCheck && yearCheck;
+        });
+    }
+
+    // --- 3.6: ฟังก์ชันจัดอันดับ (Ranking Engine) ---
+    function rankResults(results) {
+        // จัดอันดับโดย "ระยะทาง MRT" (น้อยไปมาก)
+        // ในอนาคต Dev สามารถทำ Scoring ที่ซับซ้อนกว่านี้ได้
+        return results.sort((a, b) => a.distance_to_mrt - b.distance_to_mrt);
+    }
+
+    // --- 3.7: ฟังก์ชันแสดงผล (Display Engine) ---
+    function displayResults(rankedResults) {
+        resultsContainer.innerHTML = ''; // เคลียร์ของเก่า
+
+        if (rankedResults.length === 0) {
+            resultsContainer.innerHTML = '<h2><center>ไม่พบโครงการที่ตรงกับเงื่อนไขของคุณ</center></h2>';
+            return;
+        }
+
+        // แสดงผล Top 5
+        const top5 = rankedResults.slice(0, 5);
+
+        top5.forEach((condo, index) => {
+            const rank = index + 1;
+            const priceDisplay = (condo.price / 1000000).toFixed(2); // แปลงเป็น 2.60 ล้าน
+
+            const cardHTML = `
+                <div class="card">
+                    <h2>
+                        ${condo.name}
+                        <span class="rank">#${rank}</span>
+                    </h2>
+                    
+                    <p>${condo.explanation_card}</p> <div class="details">
+                        <strong>ราคา:</strong> ~${priceDisplay} ล้านบาท | 
+                        <strong>ปีเสร็จ:</strong> ${condo.completion_year} | 
+                        <strong>ใกล้ MRT:</strong> ${condo.distance_to_mrt} ม. | 
+                        <strong>เลี้ยงสัตว์:</strong> ${condo.pet_friendly ? 'ได้' : 'ไม่ได้'}
+                    </div>
+                </div>
+            `;
+            resultsContainer.innerHTML += cardHTML;
+        });
+    }
+
+    </script>
+
+</body>
+</html>
